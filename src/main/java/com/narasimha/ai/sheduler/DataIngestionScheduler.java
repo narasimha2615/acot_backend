@@ -3,6 +3,8 @@ package com.narasimha.ai.sheduler;
 import com.narasimha.ai.service.DataIngestionService;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 @Component
 public class DataIngestionScheduler {
@@ -22,6 +24,10 @@ public class DataIngestionScheduler {
                 "Starting Mock Data Ingestion..."
         );
 
-        ingestionService.ingestTransactions();
+        Mono.fromRunnable(ingestionService::ingestTransactions)
+                .subscribeOn(Schedulers.boundedElastic())
+                .doOnSuccess(v -> System.out.println("Mock Data Ingestion completed successfully."))
+                .doOnError(e -> System.err.println("Error during data ingestion: " + e.getMessage()))
+                .subscribe();
     }
 }

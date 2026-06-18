@@ -1,4 +1,4 @@
-package com.narasimha.ai.sheduler;
+package com.narasimha.ai.embedding;
 
 import com.narasimha.ai.entity.TransactionEntity;
 import org.springframework.stereotype.Component;

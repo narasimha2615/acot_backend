@@ -15,93 +15,81 @@ import java.util.UUID;
 @Component
 public class MockDataProvider implements DataProvider {
 
-    private final Random random = new Random();
+        private final Random random = new Random();
 
-    private static final List<String> COMMUNITIES = List.of(
-            "Dubai Marina",
-            "Downtown Dubai",
-            "Business Bay",
-            "Palm Jumeirah",
-            "JVC"
-    );
+        private static final List<String> COMMUNITIES = List.of(
+                        "Dubai Marina",
+                        "Downtown Dubai",
+                        "Business Bay",
+                        "Palm Jumeirah",
+                        "JVC");
 
-    private static final List<String> PROJECTS = List.of(
-            "Marina Heights",
-            "Downtown Views",
-            "Palm Residences",
-            "Bay Tower",
-            "JVC Central"
-    );
+        private static final List<String> PROJECTS = List.of(
+                        "Marina Heights",
+                        "Downtown Views",
+                        "Palm Residences",
+                        "Bay Tower",
+                        "JVC Central");
 
-   @Override
-public List<TransactionEntity> fetchTransactions() {
+        @Override
+        public List<TransactionEntity> fetchTransactions() {
 
-    List<TransactionEntity> transactions = new ArrayList<>();
+                List<TransactionEntity> transactions = new ArrayList<>();
 
-    for (int i = 0; i < 5000; i++) {
+                for (int i = 0; i < 2; i++) {
 
-        LocalDate transactionDate =
-                LocalDate.now()
-                        .minusDays(
-                                random.nextInt(3650)
-                        );
+                        LocalDate transactionDate = LocalDate.now()
+                                        .minusDays(
+                                                        random.nextInt(3650));
 
-        int year = transactionDate.getYear();
+                        int year = transactionDate.getYear();
 
-        double size =
-                500 + random.nextInt(3000);
+                        double size = 500 + random.nextInt(3000);
 
-        double appreciationMultiplier =
-                1 + ((year - 2016) * 0.08);
+                        double appreciationMultiplier = 1 + ((year - 2016) * 0.08);
 
-        double basePrice =
-                500000 + random.nextInt(2500000);
+                        double basePrice = 500000 + random.nextInt(2500000);
 
-        BigDecimal price =
-                BigDecimal.valueOf(
-                        basePrice * appreciationMultiplier
-                );
+                        BigDecimal price = BigDecimal.valueOf(
+                                        basePrice * appreciationMultiplier);
 
-        TransactionEntity transaction =
-                new TransactionEntity();
+                        TransactionEntity transaction = new TransactionEntity();
 
-        transaction.setTransactionId(
-                UUID.randomUUID().toString());
+                        transaction.setTransactionId(
+                                        UUID.randomUUID().toString());
 
-        transaction.setSource("MOCK_DLD");
+                        transaction.setSource("MOCK_DLD");
 
-        transaction.setCommunity(
-                COMMUNITIES.get(
-                        random.nextInt(COMMUNITIES.size())
-                ));
+                        transaction.setCommunity(
+                                        COMMUNITIES.get(
+                                                        random.nextInt(COMMUNITIES.size())));
 
-        transaction.setProject(
-                PROJECTS.get(
-                        random.nextInt(PROJECTS.size())
-                ));
+                        transaction.setProject(
+                                        PROJECTS.get(
+                                                        random.nextInt(PROJECTS.size())));
 
-        transaction.setPropertyType(
-                "Apartment");
+                        transaction.setPropertyType(
+                                        "Apartment");
 
-        transaction.setBedrooms(
-                1 + random.nextInt(5));
+                        transaction.setBedrooms(
+                                        1 + random.nextInt(5));
 
-        transaction.setSizeSqft(size);
+                        transaction.setSizeSqft(size);
 
-        transaction.setPrice(price);
+                        transaction.setPrice(price);
 
-        transaction.setPricePerSqft(
-                price.doubleValue() / size);
+                        transaction.setPricePerSqft(
+                                        price.doubleValue() / size);
 
-        transaction.setTransactionDate(
-                transactionDate);
+                        transaction.setTransactionDate(
+                                        transactionDate);
 
-        transaction.setCreatedAt(
-                LocalDateTime.now());
+                        transaction.setCreatedAt(
+                                        LocalDateTime.now());
 
-        transactions.add(transaction);
-    }
+                        transactions.add(transaction);
+                }
 
-    return transactions;
-}
+                return transactions;
+        }
 }

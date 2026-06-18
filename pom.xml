@@ -54,6 +54,13 @@
         <optional>true</optional>
     </dependency>
 
+    <!-- Hibernate Vector -->
+    <dependency>
+        <groupId>org.hibernate.orm</groupId>
+        <artifactId>hibernate-vector</artifactId>
+        <version>6.4.4.Final</version>
+    </dependency>
+
     <!-- DevTools -->
     <dependency>
         <groupId>org.springframework.boot</groupId>
