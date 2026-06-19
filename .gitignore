@@ -30,6 +30,7 @@ build/
 !**/src/test/**/build/
 /implementation_plan.md
 /queryparser.md
+/src/main/resources/application.properties
 
 ### VS Code ###
 .vscode/
