@@ -1,6 +1,6 @@
 package com.narasimha.ai.orchestrator.model;
 
-import com.narasimha.ai.dto.SearchFilters;
+import com.narasimha.ai.transaction.dto.SearchFilters;
 import java.util.Map;
 
 /**

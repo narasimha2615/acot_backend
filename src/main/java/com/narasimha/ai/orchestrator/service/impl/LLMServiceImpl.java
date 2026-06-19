@@ -2,7 +2,7 @@ package com.narasimha.ai.orchestrator.service.impl;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.narasimha.ai.orchestrator.service.LLMService;
-import com.narasimha.ai.service.search.GeminiProvider;
+import com.narasimha.ai.transaction.search.GeminiProvider;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;

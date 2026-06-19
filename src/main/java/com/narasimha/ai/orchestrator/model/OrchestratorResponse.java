@@ -1,6 +1,6 @@
 package com.narasimha.ai.orchestrator.model;
 
-import com.narasimha.ai.dto.SearchFilters;
+import com.narasimha.ai.transaction.dto.SearchFilters;
 import java.util.List;
 import java.util.Map;
 
@@ -21,6 +21,13 @@ public class OrchestratorResponse {
     private Double confidenceScore;
     private List<String> followUpSuggestions;
 
+    // Phase 2 Conversational fields
+    private String conversationId;
+    private boolean requiresClarification;
+    private List<String> clarificationQuestions;
+    private Object results;
+    private Map<String, Object> stats;
+
     // Constructors
     public OrchestratorResponse() {}
 
@@ -35,7 +42,12 @@ public class OrchestratorResponse {
             List<String> relatedQuestions,
             Long executionTimeMs,
             Double confidenceScore,
-            List<String> followUpSuggestions) {
+            List<String> followUpSuggestions,
+            String conversationId,
+            boolean requiresClarification,
+            List<String> clarificationQuestions,
+            Object results,
+            Map<String, Object> stats) {
         this.intent = intent;
         this.answer = answer;
         this.data = data;
@@ -47,6 +59,11 @@ public class OrchestratorResponse {
         this.executionTimeMs = executionTimeMs;
         this.confidenceScore = confidenceScore;
         this.followUpSuggestions = followUpSuggestions;
+        this.conversationId = conversationId;
+        this.requiresClarification = requiresClarification;
+        this.clarificationQuestions = clarificationQuestions;
+        this.results = results;
+        this.stats = stats;
     }
 
     // Getters and Setters
@@ -80,8 +97,25 @@ public class OrchestratorResponse {
     public Double getConfidenceScore() { return confidenceScore; }
     public void setConfidenceScore(Double confidenceScore) { this.confidenceScore = confidenceScore; }
 
+    public Double getConfidence() { return confidenceScore; }
+
     public List<String> getFollowUpSuggestions() { return followUpSuggestions; }
     public void setFollowUpSuggestions(List<String> followUpSuggestions) { this.followUpSuggestions = followUpSuggestions; }
+
+    public String getConversationId() { return conversationId; }
+    public void setConversationId(String conversationId) { this.conversationId = conversationId; }
+
+    public boolean isRequiresClarification() { return requiresClarification; }
+    public void setRequiresClarification(boolean requiresClarification) { this.requiresClarification = requiresClarification; }
+
+    public List<String> getClarificationQuestions() { return clarificationQuestions; }
+    public void setClarificationQuestions(List<String> clarificationQuestions) { this.clarificationQuestions = clarificationQuestions; }
+
+    public Object getResults() { return results; }
+    public void setResults(Object results) { this.results = results; }
+
+    public Map<String, Object> getStats() { return stats; }
+    public void setStats(Map<String, Object> stats) { this.stats = stats; }
 
     // Builder method
     public static Builder builder() {
@@ -100,7 +134,12 @@ public class OrchestratorResponse {
                 .relatedQuestions(this.relatedQuestions)
                 .executionTimeMs(this.executionTimeMs)
                 .confidenceScore(this.confidenceScore)
-                .followUpSuggestions(this.followUpSuggestions);
+                .followUpSuggestions(this.followUpSuggestions)
+                .conversationId(this.conversationId)
+                .requiresClarification(this.requiresClarification)
+                .clarificationQuestions(this.clarificationQuestions)
+                .results(this.results)
+                .stats(this.stats);
     }
 
     public static class Builder {
@@ -115,6 +154,11 @@ public class OrchestratorResponse {
         private Long executionTimeMs;
         private Double confidenceScore;
         private List<String> followUpSuggestions;
+        private String conversationId;
+        private boolean requiresClarification;
+        private List<String> clarificationQuestions;
+        private Object results;
+        private Map<String, Object> stats;
 
         public Builder intent(String intent) { this.intent = intent; return this; }
         public Builder answer(String answer) { this.answer = answer; return this; }
@@ -127,11 +171,17 @@ public class OrchestratorResponse {
         public Builder executionTimeMs(Long executionTimeMs) { this.executionTimeMs = executionTimeMs; return this; }
         public Builder confidenceScore(Double confidenceScore) { this.confidenceScore = confidenceScore; return this; }
         public Builder followUpSuggestions(List<String> followUpSuggestions) { this.followUpSuggestions = followUpSuggestions; return this; }
+        public Builder conversationId(String conversationId) { this.conversationId = conversationId; return this; }
+        public Builder requiresClarification(boolean requiresClarification) { this.requiresClarification = requiresClarification; return this; }
+        public Builder clarificationQuestions(List<String> clarificationQuestions) { this.clarificationQuestions = clarificationQuestions; return this; }
+        public Builder results(Object results) { this.results = results; return this; }
+        public Builder stats(Map<String, Object> stats) { this.stats = stats; return this; }
 
         public OrchestratorResponse build() {
             return new OrchestratorResponse(
                     intent, answer, data, charts, highlights, sources,
-                    matchedFilters, relatedQuestions, executionTimeMs, confidenceScore, followUpSuggestions
+                    matchedFilters, relatedQuestions, executionTimeMs, confidenceScore, followUpSuggestions,
+                    conversationId, requiresClarification, clarificationQuestions, results, stats
             );
         }
     }

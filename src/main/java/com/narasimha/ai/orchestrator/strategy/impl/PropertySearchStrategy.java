@@ -1,17 +1,18 @@
 package com.narasimha.ai.orchestrator.strategy.impl;
 
-import com.narasimha.ai.dto.SearchFilters;
-import com.narasimha.ai.embedding.GeminiEmbeddingClient;
-import com.narasimha.ai.entity.TransactionEmbeddingEntity;
-import com.narasimha.ai.entity.TransactionEntity;
+import com.narasimha.ai.transaction.dto.SearchFilters;
+import com.narasimha.ai.transaction.embedding.GeminiEmbeddingClient;
+import com.narasimha.ai.transaction.entity.TransactionEmbeddingEntity;
+import com.narasimha.ai.transaction.entity.TransactionEntity;
 import com.narasimha.ai.orchestrator.model.Intent;
 import com.narasimha.ai.orchestrator.model.IntentClassification;
 import com.narasimha.ai.orchestrator.model.OrchestratorResponse;
 import com.narasimha.ai.orchestrator.service.LLMService;
 import com.narasimha.ai.orchestrator.strategy.ExecutionStrategy;
-import com.narasimha.ai.repository.TransactionEmbeddingRepository;
-import com.narasimha.ai.repository.TransactionRepository;
-import com.narasimha.ai.service.search.FilterSpecification;
+import com.narasimha.ai.transaction.repository.TransactionEmbeddingRepository;
+import com.narasimha.ai.transaction.repository.TransactionRepository;
+import com.narasimha.ai.transaction.search.FilterSpecification;
+import com.narasimha.ai.transaction.search.SemanticRanker;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
@@ -19,9 +20,6 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Component;
 import reactor.core.publisher.Mono;
 
-import java.math.BigDecimal;
-import java.time.LocalDate;
-import java.time.temporal.ChronoUnit;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -37,16 +35,19 @@ public class PropertySearchStrategy implements ExecutionStrategy {
     private final TransactionEmbeddingRepository embeddingRepository;
     private final GeminiEmbeddingClient embeddingClient;
     private final LLMService llmService;
+    private final SemanticRanker semanticRanker;
 
     public PropertySearchStrategy(
             TransactionRepository transactionRepository,
             TransactionEmbeddingRepository embeddingRepository,
             GeminiEmbeddingClient embeddingClient,
-            LLMService llmService) {
+            LLMService llmService,
+            SemanticRanker semanticRanker) {
         this.transactionRepository = transactionRepository;
         this.embeddingRepository = embeddingRepository;
         this.embeddingClient = embeddingClient;
         this.llmService = llmService;
+        this.semanticRanker = semanticRanker;
     }
 
     @Override
@@ -91,41 +92,29 @@ public class PropertySearchStrategy implements ExecutionStrategy {
                     List<TransactionEmbeddingEntity> similarities = embeddingRepository
                             .findSimilaritiesForTransactionIds(transactionIds, queryVector);
 
-                    // 4. Score and Rank properties
-                    List<Map<String, Object>> scoredList = new ArrayList<>();
-                    for (TransactionEmbeddingEntity emb : similarities) {
-                        TransactionEntity tx = transactionMap.get(emb.getTransactionId());
-                        if (tx == null) continue;
-
-                        double similarity = cosineSimilarity(queryVector, emb.getEmbedding());
-                        double priceRelevance = calculatePriceRelevance(tx.getPrice(), filters);
-                        double freshness = calculateFreshness(tx.getTransactionDate());
-
-                        // Combined custom score
-                        double finalScore = (0.6 * similarity) + (0.3 * priceRelevance) + (0.1 * freshness);
-
-                        Map<String, Object> record = new HashMap<>();
-                        record.put("transactionId", tx.getTransactionId());
-                        record.put("community", tx.getCommunity());
-                        record.put("project", tx.getProject());
-                        record.put("propertyType", tx.getPropertyType());
-                        record.put("bedrooms", tx.getBedrooms());
-                        record.put("sizeSqft", tx.getSizeSqft());
-                        record.put("price", tx.getPrice());
-                        record.put("pricePerSqft", tx.getPricePerSqft());
-                        record.put("transactionDate", tx.getTransactionDate().toString());
-                        record.put("relevanceScore", finalScore);
-                        scoredList.add(record);
-                    }
-
-                    // Sort descending
-                    scoredList.sort((a, b) -> Double.compare((Double) b.get("relevanceScore"), (Double) a.get("relevanceScore")));
+                    // 4. Score and Rank properties using SemanticRanker
+                    List<Map<String, Object>> scoredList = semanticRanker.rankResults(
+                            matchedTransactions,
+                            similarities,
+                            filters,
+                            query,
+                            queryVector,
+                            classification.intent().name()
+                    );
 
                     // Take top 10 for LLM context synthesis
                     List<Map<String, Object>> topMatches = scoredList.subList(0, Math.min(scoredList.size(), 10));
 
-                    // 5. Generate conversational summary
-                    String prompt = buildPrompt(query, topMatches);
+                    // Retrieve metadata passed down from orchestrator context pipeline
+                    String rewrittenQuery = "";
+                    String conversationSummary = "";
+                    if (classification.metadata() != null) {
+                        rewrittenQuery = (String) classification.metadata().getOrDefault("rewrittenQuery", "");
+                        conversationSummary = (String) classification.metadata().getOrDefault("conversationSummary", "");
+                    }
+
+                    // 5. Generate conversational summary using extended prompt builder
+                    String prompt = buildPrompt(query, rewrittenQuery, conversationSummary, topMatches);
                     return llmService.generateText(prompt)
                             .map(answer -> {
                                 List<String> highlights = new ArrayList<>();
@@ -150,51 +139,26 @@ public class PropertySearchStrategy implements ExecutionStrategy {
                 });
     }
 
-    private double cosineSimilarity(float[] vectorA, float[] vectorB) {
-        if (vectorA == null || vectorB == null || vectorA.length != vectorB.length) return 0.0;
-        double dotProduct = 0.0, normA = 0.0, normB = 0.0;
-        for (int i = 0; i < vectorA.length; i++) {
-            dotProduct += vectorA[i] * vectorB[i];
-            normA += Math.pow(vectorA[i], 2);
-            normB += Math.pow(vectorB[i], 2);
-        }
-        return (normA == 0.0 || normB == 0.0) ? 0.0 : dotProduct / (Math.sqrt(normA) * Math.sqrt(normB));
-    }
-
-    private double calculatePriceRelevance(BigDecimal price, SearchFilters filters) {
-        if (price == null) return 0.5;
-        double priceVal = price.doubleValue();
-        if (filters.maxPrice() != null) {
-            double maxPrice = filters.maxPrice();
-            return priceVal <= maxPrice ? 1.0 - (priceVal / maxPrice) * 0.2 : 0.0;
-        }
-        if (filters.minPrice() != null) {
-            double minPrice = filters.minPrice();
-            return priceVal >= minPrice ? 1.0 : 0.0;
-        }
-        return 1.0;
-    }
-
-    private double calculateFreshness(LocalDate date) {
-        if (date == null) return 0.5;
-        long days = ChronoUnit.DAYS.between(date, LocalDate.now());
-        return Math.exp(-days / 365.0);
-    }
-
-    private String buildPrompt(String query, List<Map<String, Object>> properties) {
+    private String buildPrompt(String query, String rewrittenQuery, String summary, List<Map<String, Object>> properties) {
         return """
                 You are a professional real estate investment advisor specializing in Dubai Real Estate.
-                Synthesize a helpful natural language summary for the user's query using the following list of matched properties:
+                Synthesize a helpful, conversational natural language summary for the user's query using the following context and list of matched properties:
 
+                Conversation Summary Context:
+                %s
+
+                Rewritten search target query: "%s"
                 User's query: "%s"
-                Matched Properties:
+
+                Matched Properties (with relevance ranking and explanations):
                 %s
 
                 Include:
                 - A summary overview of what is available.
                 - Highlights of the top 2-3 properties (price, project, community).
                 - A brief description of pricing.
-                - Never mention technical databases, similarity scores, SQL, pgvector, or internal system configurations.
-                """.formatted(query, properties.toString());
+                - Never mention technical terms (e.g. database, relevanceScore, vector, similarity, sql, pgvector, or internal system configurations).
+                - Keep your tone professional and clean. Never expose internal reasoning or raw JSON arrays to the user.
+                """.formatted(summary != null && !summary.isBlank() ? summary : "None", rewrittenQuery != null && !rewrittenQuery.isBlank() ? rewrittenQuery : query, query, properties.toString());
     }
 }

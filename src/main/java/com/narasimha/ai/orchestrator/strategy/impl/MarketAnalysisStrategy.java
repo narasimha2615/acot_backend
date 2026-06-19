@@ -1,12 +1,12 @@
 package com.narasimha.ai.orchestrator.strategy.impl;
 
-import com.narasimha.ai.dto.SearchFilters;
+import com.narasimha.ai.transaction.dto.SearchFilters;
 import com.narasimha.ai.orchestrator.model.Intent;
 import com.narasimha.ai.orchestrator.model.IntentClassification;
 import com.narasimha.ai.orchestrator.model.OrchestratorResponse;
 import com.narasimha.ai.orchestrator.service.LLMService;
 import com.narasimha.ai.orchestrator.strategy.ExecutionStrategy;
-import com.narasimha.ai.service.AnalyticsService;
+import com.narasimha.ai.analytics.service.AnalyticsService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;

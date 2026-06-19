@@ -1,12 +1,12 @@
 package com.narasimha.ai.orchestrator.controller;
 
+import com.narasimha.ai.orchestrator.model.OrchestratorRequest;
 import com.narasimha.ai.orchestrator.model.OrchestratorResponse;
 import com.narasimha.ai.orchestrator.service.AIOrchestrator;
+import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.*;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
-
-import java.util.Map;
 
 /**
  * Main entrance endpoint controller for all STRATA AI queries.
@@ -31,16 +31,12 @@ public class OrchestratorController {
      * strategy execution, dynamic context building, and response synthesis.
      * Mapped to boundedElastic to run blocking I/O and query operations off Netty threads.
      *
-     * @param request body containing the user's question query
+     * @param request body containing the user's question query and optional conversation ID
      * @return unified OrchestratorResponse model
      */
     @PostMapping("/orchestrate")
-    public Mono<OrchestratorResponse> orchestrate(@RequestBody Map<String, String> request) {
-        String query = request.get("query");
-        if (query == null || query.isBlank()) {
-            return Mono.error(new IllegalArgumentException("Query cannot be empty"));
-        }
-        return orchestrator.orchestrate(query)
+    public Mono<OrchestratorResponse> orchestrate(@Valid @RequestBody OrchestratorRequest request) {
+        return orchestrator.orchestrate(request)
                 .subscribeOn(Schedulers.boundedElastic());
     }
 }

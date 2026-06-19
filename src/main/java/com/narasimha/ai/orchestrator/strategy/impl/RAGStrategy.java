@@ -1,6 +1,6 @@
 package com.narasimha.ai.orchestrator.strategy.impl;
 
-import com.narasimha.ai.dto.SearchFilters;
+import com.narasimha.ai.transaction.dto.SearchFilters;
 import com.narasimha.ai.orchestrator.model.Intent;
 import com.narasimha.ai.orchestrator.model.IntentClassification;
 import com.narasimha.ai.orchestrator.model.OrchestratorResponse;

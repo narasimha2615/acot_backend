@@ -1,9 +1,9 @@
 package com.example.backend;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.narasimha.ai.dto.ParsedQuery;
-import com.narasimha.ai.service.search.GeminiProvider;
-import com.narasimha.ai.service.search.impl.QueryParserImpl;
+import com.narasimha.ai.transaction.dto.ParsedQuery;
+import com.narasimha.ai.transaction.search.GeminiProvider;
+import com.narasimha.ai.transaction.search.impl.QueryParserImpl;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
