@@ -49,10 +49,12 @@ public class AnalyticsServiceImpl
     public CommunityOverviewDto getCommunityStats(
             String community) {
 
-        Object[] row =
-                repository.getCommunityStats(
-                        community
-                ).get(0);
+        List<Object[]> result = repository.getCommunityStats(community);
+        if (result.isEmpty()) {
+            return new CommunityOverviewDto(community, 0L, 0.0);
+        }
+
+        Object[] row = result.get(0);
 
         return new CommunityOverviewDto(
                 (String) row[0],

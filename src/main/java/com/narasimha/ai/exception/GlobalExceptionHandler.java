@@ -13,7 +13,8 @@ import java.util.stream.Collectors;
 
 /**
  * Global exception handler for the entire application.
- * Provider-agnostic — handles AiProviderException regardless of which provider is active.
+ * Provider-agnostic — handles AiProviderException regardless of which provider
+ * is active.
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler {
@@ -30,8 +31,7 @@ public class GlobalExceptionHandler {
                 .collect(Collectors.toMap(
                         error -> error.getField(),
                         error -> error.getDefaultMessage(),
-                        (existing, replacement) -> existing
-                ));
+                        (existing, replacement) -> existing));
         return buildErrorResponse(HttpStatus.BAD_REQUEST, "Validation failed", fieldErrors);
     }
 
@@ -41,7 +41,16 @@ public class GlobalExceptionHandler {
      */
     @ExceptionHandler(AiProviderException.class)
     public ResponseEntity<Map<String, Object>> handleAiProviderException(AiProviderException ex) {
-        return buildErrorResponse(HttpStatus.BAD_GATEWAY, ex.getMessage(), null);
+        String message = ex.getMessage();
+        if (message != null) {
+            if (message.contains("503") || message.contains("high demand") || message.contains("UNAVAILABLE")) {
+                message = "The AI model is currently experiencing high demand and is temporarily unavailable. Please try again in a few moments.";
+            } else if (message.contains("429") || message.toLowerCase().contains("rate limit")
+                    || message.toLowerCase().contains("quota")) {
+                message = "API rate limit or quota exceeded. Please try again shortly.";
+            }
+        }
+        return buildErrorResponse(HttpStatus.BAD_GATEWAY, message, null);
     }
 
     /**
@@ -57,10 +66,10 @@ public class GlobalExceptionHandler {
     /**
      * Builds a consistent error response structure:
      * {
-     *   "timestamp": "...",
-     *   "status": 400,
-     *   "error": "...",
-     *   "details": { ... }
+     * "timestamp": "...",
+     * "status": 400,
+     * "error": "...",
+     * "details": { ... }
      * }
      */
     private ResponseEntity<Map<String, Object>> buildErrorResponse(

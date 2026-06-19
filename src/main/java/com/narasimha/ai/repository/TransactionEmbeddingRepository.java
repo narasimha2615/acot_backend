@@ -23,4 +23,14 @@ public interface TransactionEmbeddingRepository
                 LIMIT 20
                 """, nativeQuery = true)
         List<TransactionEmbeddingEntity> findTop20SimilarEmbeddings(@Param("queryVector") float[] queryVector);
+
+        @Query(value = """
+                SELECT * FROM transaction_embeddings
+                WHERE transaction_id IN (:transactionIds)
+                ORDER BY embedding <=> CAST(:queryVector AS vector)
+                LIMIT 20
+                """, nativeQuery = true)
+        List<TransactionEmbeddingEntity> findSimilaritiesForTransactionIds(
+                @Param("transactionIds") List<String> transactionIds,
+                @Param("queryVector") float[] queryVector);
 }
