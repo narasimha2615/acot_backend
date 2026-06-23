@@ -10,7 +10,7 @@
 		<relativePath/>
 	</parent>
 
-	<groupId>com.narasimha.ai</groupId>
+	<groupId>com</groupId>
 	<artifactId>ai-backend</artifactId>
 	<version>0.0.1-SNAPSHOT</version>
 	<name>ai-backend</name>
