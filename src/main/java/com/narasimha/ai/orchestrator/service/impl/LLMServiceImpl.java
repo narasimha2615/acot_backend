@@ -6,6 +6,7 @@ import com.narasimha.ai.transaction.search.GeminiProvider;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 /**
@@ -33,6 +34,11 @@ public class LLMServiceImpl implements LLMService {
     @Override
     public Mono<String> generateText(String prompt) {
         return Mono.fromCallable(() -> geminiProvider.generateContent(prompt));
+    }
+
+    @Override
+    public Flux<String> streamText(String prompt) {
+        return geminiProvider.streamContent(prompt);
     }
 
     @Override

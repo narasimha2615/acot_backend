@@ -33,4 +33,14 @@ public interface TransactionEmbeddingRepository
         List<TransactionEmbeddingEntity> findSimilaritiesForTransactionIds(
                 @Param("transactionIds") List<String> transactionIds,
                 @Param("queryVector") float[] queryVector);
+
+        @org.springframework.data.jpa.repository.Modifying
+        @org.springframework.transaction.annotation.Transactional
+        @Query("""
+               DELETE FROM TransactionEmbeddingEntity e
+               WHERE e.transactionId NOT IN (
+                   SELECT t.transactionId FROM TransactionEntity t
+               )
+               """)
+        int deleteOrphanedEmbeddings();
 }

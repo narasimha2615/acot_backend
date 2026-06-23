@@ -10,6 +10,7 @@ import com.narasimha.ai.orchestrator.strategy.ExecutionStrategy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.util.*;
@@ -69,6 +70,45 @@ public class RAGStrategy implements ExecutionStrategy {
                                         .followUpSuggestions(Arrays.asList("Show me related legal fees", "Calculate mortgage rates"))
                                         .build();
                             });
+                });
+    }
+
+    @Override
+    public Flux<OrchestratorResponse> executeStream(IntentClassification classification, String query) {
+        log.info("Executing RAGStrategy STREAM for intent: {}", classification.intent());
+        SearchFilters filters = classification.filters();
+
+        return Mono.fromCallable(() -> ragService.retrieveContext(query))
+                .flatMapMany(chunks -> {
+                    String prompt = buildPrompt(query, chunks);
+                    List<String> sources = new ArrayList<>();
+                    sources.add("Official Dubai Land Department (DLD) Regulations Guide");
+                    sources.add("RERA Real Estate Tenancy Framework Policies");
+
+                    List<String> highlights = new ArrayList<>();
+                    highlights.add("Synthesized from RERA regulations database");
+                    highlights.add("Matches document chunks count: " + chunks.size());
+
+                    OrchestratorResponse initialResponse = OrchestratorResponse.builder()
+                            .intent(classification.intent() != null ? classification.intent().name() : null)
+                            .answer("")
+                            .data(chunks)
+                            .highlights(highlights)
+                            .sources(sources)
+                            .matchedFilters(filters)
+                            .relatedQuestions(Arrays.asList(
+                                    "What are the fees to transfer property ownership in Dubai?",
+                                    "How can I resolve a tenancy dispute in RERA?"
+                            ))
+                            .followUpSuggestions(Arrays.asList("Show me related legal fees", "Calculate mortgage rates"))
+                            .build();
+
+                    Flux<OrchestratorResponse> stream = llmService.streamText(prompt)
+                            .map(token -> OrchestratorResponse.builder()
+                                    .answer(token)
+                                    .build());
+
+                    return Flux.concat(Flux.just(initialResponse), stream);
                 });
     }
 

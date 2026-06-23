@@ -123,4 +123,13 @@ public interface TransactionRepository
     							       ORDER BY AVG(t.price) DESC
     							       """)
     							List<Object[]> getCommunityGrowth();
+
+    @Query("""
+           SELECT t
+           FROM TransactionEntity t
+           WHERE t.transactionId NOT IN (
+               SELECT e.transactionId FROM TransactionEmbeddingEntity e
+           )
+           """)
+    List<TransactionEntity> findTransactionsLackingEmbeddings();
 }

@@ -15,4 +15,6 @@ public interface MessageRepository extends JpaRepository<Message, UUID> {
     
     @Query("SELECT m FROM Message m WHERE m.conversation.id = :conversationId ORDER BY m.createdAt DESC")
     List<Message> findRecentByConversationId(@Param("conversationId") UUID conversationId, Pageable pageable);
+
+    List<Message> findByConversation_IdOrderByCreatedAtAsc(UUID conversationId);
 }

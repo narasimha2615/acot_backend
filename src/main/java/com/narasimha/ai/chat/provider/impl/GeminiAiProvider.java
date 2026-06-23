@@ -8,6 +8,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
+import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 
@@ -96,17 +98,9 @@ public class GeminiAiProvider implements AiProvider {
                 .contentType(MediaType.APPLICATION_JSON)
                 .bodyValue(buildRequestBody(request.message()))
                 .retrieve()
-                .bodyToFlux(org.springframework.core.io.buffer.DataBuffer.class)
-                .map(buffer -> {
-                    byte[] bytes = new byte[buffer.readableByteCount()];
-                    buffer.read(bytes);
-                    org.springframework.core.io.buffer.DataBufferUtils.release(buffer);
-                    return new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
-                })
-                .flatMap(chunk -> Flux.fromArray(chunk.split("\n")))
-                .map(String::trim)
-                .filter(line -> line.startsWith("data:"))
-                .map(line -> line.substring(5).trim())
+                .bodyToFlux(new ParameterizedTypeReference<ServerSentEvent<String>>() {})
+                .filter(sse -> sse.data() != null)
+                .map(ServerSentEvent::data)
                 .map(this::extractTextFromJson)
                 .filter(text -> text != null && !text.isEmpty())
                 .onErrorMap(WebClientResponseException.class,

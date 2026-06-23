@@ -9,6 +9,7 @@ import com.narasimha.ai.orchestrator.strategy.ExecutionStrategy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.util.*;
@@ -52,6 +53,34 @@ public class GeneralChatStrategy implements ExecutionStrategy {
                         ))
                         .followUpSuggestions(Arrays.asList("Search properties", "Compare communities"))
                         .build());
+    }
+
+    @Override
+    public Flux<OrchestratorResponse> executeStream(IntentClassification classification, String query) {
+        log.info("Executing GeneralChatStrategy STREAM for query: {}", query);
+        SearchFilters filters = classification.filters();
+
+        String prompt = buildPrompt(query);
+
+        OrchestratorResponse initialResponse = OrchestratorResponse.builder()
+                .intent(classification.intent() != null ? classification.intent().name() : null)
+                .answer("")
+                .data(Collections.emptyMap())
+                .highlights(Collections.singletonList("Conversational Chat Assistant"))
+                .matchedFilters(filters)
+                .relatedQuestions(Arrays.asList(
+                        "How can I search for properties using STRATA?",
+                        "Tell me about current average price trends in Dubai"
+                ))
+                .followUpSuggestions(Arrays.asList("Search properties", "Compare communities"))
+                .build();
+
+        Flux<OrchestratorResponse> stream = llmService.streamText(prompt)
+                .map(token -> OrchestratorResponse.builder()
+                        .answer(token)
+                        .build());
+
+        return Flux.concat(Flux.just(initialResponse), stream);
     }
 
     private String buildPrompt(String query) {

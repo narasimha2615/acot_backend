@@ -6,10 +6,14 @@ import com.narasimha.ai.orchestrator.model.IntentClassification;
 import com.narasimha.ai.orchestrator.model.OrchestratorResponse;
 import com.narasimha.ai.orchestrator.service.LLMService;
 import com.narasimha.ai.orchestrator.strategy.ExecutionStrategy;
-import com.narasimha.ai.analytics.service.AnalyticsService;
+import com.narasimha.ai.bi.engine.BusinessIntelligenceEngine;
+import com.narasimha.ai.bi.dto.AnalyticsRequest;
+import com.narasimha.ai.bi.dto.AnalyticsResult;
+import com.narasimha.ai.bi.enums.AnalyticsType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.util.*;
@@ -22,11 +26,11 @@ public class InfoStrategy implements ExecutionStrategy {
 
     private static final Logger log = LoggerFactory.getLogger(InfoStrategy.class);
 
-    private final AnalyticsService analyticsService;
+    private final BusinessIntelligenceEngine biEngine;
     private final LLMService llmService;
 
-    public InfoStrategy(AnalyticsService analyticsService, LLMService llmService) {
-        this.analyticsService = analyticsService;
+    public InfoStrategy(BusinessIntelligenceEngine biEngine, LLMService llmService) {
+        this.biEngine = biEngine;
         this.llmService = llmService;
     }
 
@@ -44,16 +48,35 @@ public class InfoStrategy implements ExecutionStrategy {
         SearchFilters filters = classification.filters();
 
         return Mono.fromCallable(() -> {
+            Set<AnalyticsType> types = new HashSet<>();
+            types.add(AnalyticsType.RANKING);
+            if (filters.community() != null && !filters.community().isBlank()) {
+                types.add(AnalyticsType.PRICE);
+            }
+            AnalyticsRequest request = new AnalyticsRequest(types, filters, new HashMap<>());
+            List<AnalyticsResult> results = biEngine.execute(request);
+
             Map<String, Object> metaInfo = new HashMap<>();
-            
-            // Integrate with analytics to supply data where applicable
-            if (classification.intent() == Intent.PROJECT_INFORMATION) {
-                metaInfo.put("topProjects", analyticsService.getTopProjects());
-            } else if (classification.intent() == Intent.COMMUNITY_INFORMATION) {
-                metaInfo.put("topCommunities", analyticsService.getTopCommunities());
-                if (filters.community() != null) {
-                    metaInfo.put("communityStats", analyticsService.getCommunityStats(filters.community()));
+            double avgPrice = 0.0;
+            long count = 0;
+
+            for (AnalyticsResult res : results) {
+                if (res.type() == AnalyticsType.RANKING) {
+                    metaInfo.put("topProjects", res.supportingStats().get("topProjects"));
+                    metaInfo.put("topCommunities", res.supportingStats().get("topCommunities"));
+                    metaInfo.put("topDevelopers", res.supportingStats().get("topDevelopers"));
+                } else if (res.type() == AnalyticsType.PRICE) {
+                    avgPrice = (Double) res.calculatedMetrics().get("averagePrice");
+                    count = (Long) res.supportingStats().get("transactionCount");
                 }
+            }
+
+            if (filters.community() != null && !filters.community().isBlank()) {
+                Map<String, Object> commStats = new HashMap<>();
+                commStats.put("community", filters.community());
+                commStats.put("averagePrice", avgPrice);
+                commStats.put("transactionCount", count);
+                metaInfo.put("communityStats", commStats);
             }
 
             return metaInfo;
@@ -79,6 +102,74 @@ public class InfoStrategy implements ExecutionStrategy {
                                 .followUpSuggestions(Arrays.asList("Search off-plan properties", "Request investment assessment"))
                                 .build();
                     });
+        });
+    }
+
+    @Override
+    public Flux<OrchestratorResponse> executeStream(IntentClassification classification, String query) {
+        log.info("Executing InfoStrategy STREAM for intent: {}", classification.intent());
+        SearchFilters filters = classification.filters();
+
+        return Mono.fromCallable(() -> {
+            Set<AnalyticsType> types = new HashSet<>();
+            types.add(AnalyticsType.RANKING);
+            if (filters.community() != null && !filters.community().isBlank()) {
+                types.add(AnalyticsType.PRICE);
+            }
+            AnalyticsRequest request = new AnalyticsRequest(types, filters, new HashMap<>());
+            List<AnalyticsResult> results = biEngine.execute(request);
+
+            Map<String, Object> metaInfo = new HashMap<>();
+            double avgPrice = 0.0;
+            long count = 0;
+
+            for (AnalyticsResult res : results) {
+                if (res.type() == AnalyticsType.RANKING) {
+                    metaInfo.put("topProjects", res.supportingStats().get("topProjects"));
+                    metaInfo.put("topCommunities", res.supportingStats().get("topCommunities"));
+                    metaInfo.put("topDevelopers", res.supportingStats().get("topDevelopers"));
+                } else if (res.type() == AnalyticsType.PRICE) {
+                    avgPrice = (Double) res.calculatedMetrics().get("averagePrice");
+                    count = (Long) res.supportingStats().get("transactionCount");
+                }
+            }
+
+            if (filters.community() != null && !filters.community().isBlank()) {
+                Map<String, Object> commStats = new HashMap<>();
+                commStats.put("community", filters.community());
+                commStats.put("averagePrice", avgPrice);
+                commStats.put("transactionCount", count);
+                metaInfo.put("communityStats", commStats);
+            }
+
+            return metaInfo;
+        }).flatMapMany(metaInfo -> {
+            String prompt = buildPrompt(query, classification.intent().name(), metaInfo);
+            List<String> highlights = new ArrayList<>();
+            highlights.add("Target: " + classification.intent().name());
+            if (filters.community() != null) {
+                highlights.add("Community context: " + filters.community());
+            }
+
+            OrchestratorResponse initialResponse = OrchestratorResponse.builder()
+                    .intent(classification.intent() != null ? classification.intent().name() : null)
+                    .answer("")
+                    .data(metaInfo)
+                    .highlights(highlights)
+                    .matchedFilters(filters)
+                    .relatedQuestions(Arrays.asList(
+                            "Show me properties in " + (filters.community() != null ? filters.community() : "Downtown Dubai"),
+                            "Compare top developers in Dubai"
+                    ))
+                    .followUpSuggestions(Arrays.asList("Search off-plan properties", "Request investment assessment"))
+                    .build();
+
+            Flux<OrchestratorResponse> stream = llmService.streamText(prompt)
+                    .map(token -> OrchestratorResponse.builder()
+                            .answer(token)
+                            .build());
+
+            return Flux.concat(Flux.just(initialResponse), stream);
         });
     }
 

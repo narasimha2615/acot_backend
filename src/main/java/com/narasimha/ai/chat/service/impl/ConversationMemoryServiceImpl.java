@@ -20,8 +20,11 @@ import reactor.core.scheduler.Schedulers;
 
 import java.time.LocalDateTime;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.stream.Collectors;
 
 @Service
 public class ConversationMemoryServiceImpl implements ConversationMemoryService {
@@ -149,5 +152,48 @@ public class ConversationMemoryServiceImpl implements ConversationMemoryService 
             log.error("Failed to deserialize SearchFilters", e);
             return new SearchFilters(null, null, null, null, null, null, null, null, null, null, null, null, Collections.emptyList(), Collections.emptyList());
         }
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Mono<Map<String, Object>> getConversationHistory(UUID userId) {
+        return Mono.fromCallable(() -> {
+            List<Conversation> conversations = conversationRepository.findByUser_IdOrderByUpdatedAtDesc(userId);
+            if (conversations.isEmpty()) {
+                return Map.of(
+                        "conversationId", "",
+                        "messages", (Object) Collections.emptyList()
+                );
+            }
+            Conversation latest = conversations.get(0);
+            List<Message> messages = messageRepository.findByConversation_IdOrderByCreatedAtAsc(latest.getId());
+
+            List<Map<String, Object>> messageList = messages.stream().map(m -> {
+                Map<String, Object> msg = new HashMap<>();
+                msg.put("id", m.getId().toString());
+                msg.put("role", m.getRole());
+                msg.put("content", m.getContent());
+                msg.put("createdAt", m.getCreatedAt().toString());
+                return msg;
+            }).collect(Collectors.toList());
+
+            Map<String, Object> result = new HashMap<>();
+            result.put("conversationId", latest.getId().toString());
+            result.put("messages", messageList);
+            return result;
+        }).subscribeOn(Schedulers.boundedElastic());
+    }
+
+    @Override
+    @Transactional
+    public Mono<Void> clearConversationHistory(UUID userId) {
+        return Mono.fromRunnable(() -> {
+            List<Conversation> conversations = conversationRepository.findByUser_IdOrderByUpdatedAtDesc(userId);
+            if (!conversations.isEmpty()) {
+                for (Conversation conv : conversations) {
+                    conversationRepository.delete(conv);
+                }
+            }
+        }).subscribeOn(Schedulers.boundedElastic()).then();
     }
 }

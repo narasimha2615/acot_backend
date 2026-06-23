@@ -14,4 +14,6 @@ public interface EmbeddingService {
             List<TransactionEntity> transactions);
 
     void generateHistoricalEmbeddings();
+
+    void generateMissingEmbeddings();
 }

@@ -6,10 +6,14 @@ import com.narasimha.ai.orchestrator.model.IntentClassification;
 import com.narasimha.ai.orchestrator.model.OrchestratorResponse;
 import com.narasimha.ai.orchestrator.service.LLMService;
 import com.narasimha.ai.orchestrator.strategy.ExecutionStrategy;
-import com.narasimha.ai.transaction.repository.TransactionRepository;
+import com.narasimha.ai.bi.engine.BusinessIntelligenceEngine;
+import com.narasimha.ai.bi.dto.AnalyticsRequest;
+import com.narasimha.ai.bi.dto.AnalyticsResult;
+import com.narasimha.ai.bi.enums.AnalyticsType;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 
 import java.util.*;
@@ -23,11 +27,11 @@ public class CommunityComparisonStrategy implements ExecutionStrategy {
 
     private static final Logger log = LoggerFactory.getLogger(CommunityComparisonStrategy.class);
 
-    private final TransactionRepository transactionRepository;
+    private final BusinessIntelligenceEngine biEngine;
     private final LLMService llmService;
 
-    public CommunityComparisonStrategy(TransactionRepository transactionRepository, LLMService llmService) {
-        this.transactionRepository = transactionRepository;
+    public CommunityComparisonStrategy(BusinessIntelligenceEngine biEngine, LLMService llmService) {
+        this.biEngine = biEngine;
         this.llmService = llmService;
     }
 
@@ -57,43 +61,62 @@ public class CommunityComparisonStrategy implements ExecutionStrategy {
             Map<String, Object> comparisonData = new HashMap<>();
 
             for (String target : targets) {
+                // Construct target-specific filters
+                SearchFilters targetFilters;
                 if ("PROJECT".equalsIgnoreCase(comparisonType)) {
-                    List<Object[]> stats = transactionRepository.getProjectStats(target);
-                    if (!stats.isEmpty()) {
-                        Object[] row = stats.get(0);
-                        comparisonData.put(target, Map.of(
-                                "project", row[0],
-                                "transactionCount", row[1],
-                                "averagePrice", row[2]
-                        ));
-                    } else {
-                        comparisonData.put(target, Map.of("project", target, "transactionCount", 0, "averagePrice", 0.0));
-                    }
+                    targetFilters = new SearchFilters(
+                            filters.propertyType(), filters.bedrooms(), filters.bathrooms(),
+                            filters.community(), target, filters.developer(),
+                            filters.minPrice(), filters.maxPrice(), filters.minArea(), filters.maxArea(),
+                            filters.completionStatus(), filters.furnishing(), filters.amenities(), filters.keywords()
+                    );
                 } else if ("PROPERTY_TYPE".equalsIgnoreCase(comparisonType)) {
-                    List<Object[]> stats = transactionRepository.getPropertyTypeStats(target);
-                    if (!stats.isEmpty()) {
-                        Object[] row = stats.get(0);
-                        comparisonData.put(target, Map.of(
-                                "propertyType", row[0],
-                                "transactionCount", row[1],
-                                "averagePrice", row[2]
-                        ));
-                    } else {
-                        comparisonData.put(target, Map.of("propertyType", target, "transactionCount", 0, "averagePrice", 0.0));
-                    }
+                    targetFilters = new SearchFilters(
+                            target, filters.bedrooms(), filters.bathrooms(),
+                            filters.community(), filters.project(), filters.developer(),
+                            filters.minPrice(), filters.maxPrice(), filters.minArea(), filters.maxArea(),
+                            filters.completionStatus(), filters.furnishing(), filters.amenities(), filters.keywords()
+                    );
                 } else {
-                    // Default to COMMUNITY stats lookup
-                    List<Object[]> stats = transactionRepository.getCommunityStats(target);
-                    if (!stats.isEmpty()) {
-                        Object[] row = stats.get(0);
-                        comparisonData.put(target, Map.of(
-                                "community", row[0],
-                                "transactionCount", row[1],
-                                "averagePrice", row[2]
-                        ));
-                    } else {
-                        comparisonData.put(target, Map.of("community", target, "transactionCount", 0, "averagePrice", 0.0));
+                    targetFilters = new SearchFilters(
+                            filters.propertyType(), filters.bedrooms(), filters.bathrooms(),
+                            target, filters.project(), filters.developer(),
+                            filters.minPrice(), filters.maxPrice(), filters.minArea(), filters.maxArea(),
+                            filters.completionStatus(), filters.furnishing(), filters.amenities(), filters.keywords()
+                    );
+                }
+
+                // Query BI Engine
+                AnalyticsRequest request = new AnalyticsRequest(Set.of(AnalyticsType.PRICE, AnalyticsType.TRANSACTION), targetFilters, new HashMap<>());
+                List<AnalyticsResult> results = biEngine.execute(request);
+
+                double avgPrice = 0.0;
+                long count = 0;
+                for (AnalyticsResult res : results) {
+                    if (res.type() == AnalyticsType.PRICE) {
+                        avgPrice = (Double) res.calculatedMetrics().get("averagePrice");
+                        count = (Long) res.supportingStats().get("transactionCount");
                     }
+                }
+
+                if ("PROJECT".equalsIgnoreCase(comparisonType)) {
+                    comparisonData.put(target, Map.of(
+                            "project", target,
+                            "transactionCount", count,
+                            "averagePrice", avgPrice
+                    ));
+                } else if ("PROPERTY_TYPE".equalsIgnoreCase(comparisonType)) {
+                    comparisonData.put(target, Map.of(
+                            "propertyType", target,
+                            "transactionCount", count,
+                            "averagePrice", avgPrice
+                    ));
+                } else {
+                    comparisonData.put(target, Map.of(
+                            "community", target,
+                            "transactionCount", count,
+                            "averagePrice", avgPrice
+                    ));
                 }
             }
 
@@ -122,6 +145,114 @@ public class CommunityComparisonStrategy implements ExecutionStrategy {
                                 .followUpSuggestions(Arrays.asList("Request yield detail", "Perform investment analysis"))
                                 .build();
                     });
+        });
+    }
+
+    @SuppressWarnings("unchecked")
+    @Override
+    public Flux<OrchestratorResponse> executeStream(IntentClassification classification, String query) {
+        log.info("Executing CommunityComparisonStrategy STREAM for query: {}", query);
+        SearchFilters filters = classification.filters();
+
+        return Mono.fromCallable(() -> {
+            String comparisonType = (String) classification.metadata().get("comparisonType");
+            List<String> rawTargets = (List<String>) classification.metadata().get("comparisonTargets");
+            
+            if (comparisonType == null) {
+                comparisonType = "COMMUNITY";
+            }
+
+            List<String> targets = extractComparisonTargets(rawTargets, query, filters, comparisonType);
+            Map<String, Object> comparisonData = new HashMap<>();
+
+            for (String target : targets) {
+                SearchFilters targetFilters;
+                if ("PROJECT".equalsIgnoreCase(comparisonType)) {
+                    targetFilters = new SearchFilters(
+                            filters.propertyType(), filters.bedrooms(), filters.bathrooms(),
+                            filters.community(), target, filters.developer(),
+                            filters.minPrice(), filters.maxPrice(), filters.minArea(), filters.maxArea(),
+                            filters.completionStatus(), filters.furnishing(), filters.amenities(), filters.keywords()
+                    );
+                } else if ("PROPERTY_TYPE".equalsIgnoreCase(comparisonType)) {
+                    targetFilters = new SearchFilters(
+                            target, filters.bedrooms(), filters.bathrooms(),
+                            filters.community(), filters.project(), filters.developer(),
+                            filters.minPrice(), filters.maxPrice(), filters.minArea(), filters.maxArea(),
+                            filters.completionStatus(), filters.furnishing(), filters.amenities(), filters.keywords()
+                    );
+                } else {
+                    targetFilters = new SearchFilters(
+                            filters.propertyType(), filters.bedrooms(), filters.bathrooms(),
+                            target, filters.project(), filters.developer(),
+                            filters.minPrice(), filters.maxPrice(), filters.minArea(), filters.maxArea(),
+                            filters.completionStatus(), filters.furnishing(), filters.amenities(), filters.keywords()
+                    );
+                }
+
+                AnalyticsRequest request = new AnalyticsRequest(Set.of(AnalyticsType.PRICE, AnalyticsType.TRANSACTION), targetFilters, new HashMap<>());
+                List<AnalyticsResult> results = biEngine.execute(request);
+
+                double avgPrice = 0.0;
+                long count = 0;
+                for (AnalyticsResult res : results) {
+                    if (res.type() == AnalyticsType.PRICE) {
+                        avgPrice = (Double) res.calculatedMetrics().get("averagePrice");
+                        count = (Long) res.supportingStats().get("transactionCount");
+                    }
+                }
+
+                if ("PROJECT".equalsIgnoreCase(comparisonType)) {
+                    comparisonData.put(target, Map.of(
+                            "project", target,
+                            "transactionCount", count,
+                            "averagePrice", avgPrice
+                    ));
+                } else if ("PROPERTY_TYPE".equalsIgnoreCase(comparisonType)) {
+                    comparisonData.put(target, Map.of(
+                            "propertyType", target,
+                            "transactionCount", count,
+                            "averagePrice", avgPrice
+                    ));
+                } else {
+                    comparisonData.put(target, Map.of(
+                            "community", target,
+                            "transactionCount", count,
+                            "averagePrice", avgPrice
+                    ));
+                }
+            }
+
+            comparisonData.put("comparisonType", comparisonType);
+            return comparisonData;
+        }).flatMapMany(comparisonData -> {
+            String prompt = buildPrompt(query, comparisonData);
+            List<String> highlights = new ArrayList<>();
+            for (String key : comparisonData.keySet()) {
+                if (!key.equalsIgnoreCase("comparisonType")) {
+                    highlights.add("Compared target stats: " + key);
+                }
+            }
+
+            OrchestratorResponse initialResponse = OrchestratorResponse.builder()
+                    .intent(classification.intent() != null ? classification.intent().name() : null)
+                    .answer("")
+                    .data(comparisonData)
+                    .highlights(highlights)
+                    .matchedFilters(filters)
+                    .relatedQuestions(Arrays.asList(
+                            "Which option offers better ROI or yields?",
+                            "Show me transactions in these categories"
+                    ))
+                    .followUpSuggestions(Arrays.asList("Request yield detail", "Perform investment analysis"))
+                    .build();
+
+            Flux<OrchestratorResponse> stream = llmService.streamText(prompt)
+                    .map(token -> OrchestratorResponse.builder()
+                            .answer(token)
+                            .build());
+
+            return Flux.concat(Flux.just(initialResponse), stream);
         });
     }
 

@@ -1,5 +1,6 @@
 package com.narasimha.ai.auth.security;
 
+import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.authentication.ReactiveAuthenticationManager;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Component;
@@ -16,10 +17,15 @@ public class JwtAuthenticationManager implements ReactiveAuthenticationManager {
 
     @Override
     public Mono<Authentication> authenticate(Authentication authentication) {
-        String token = authentication.getCredentials().toString();
-        return Mono.just(token)
-                .filter(jwtProvider::validateToken)
-                .map(jwtProvider::getAuthentication)
-                .onErrorResume(e -> Mono.empty());
+        try {
+            String token = authentication.getCredentials().toString();
+            if (!jwtProvider.validateToken(token)) {
+                return Mono.error(new BadCredentialsException("Invalid or expired JWT token"));
+            }
+            Authentication auth = jwtProvider.getAuthentication(token);
+            return Mono.just(auth);
+        } catch (Exception e) {
+            return Mono.error(new BadCredentialsException("Failed to validate or parse JWT token", e));
+        }
     }
 }

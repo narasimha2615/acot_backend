@@ -14,12 +14,15 @@ import com.narasimha.ai.orchestrator.service.IntentClassifier;
 import com.narasimha.ai.orchestrator.service.LLMService;
 import com.narasimha.ai.orchestrator.strategy.ExecutionStrategy;
 import com.narasimha.ai.orchestrator.strategy.StrategyFactory;
+import com.narasimha.ai.orchestrator.validation.ClarificationContext;
+import com.narasimha.ai.orchestrator.validation.ClarificationEngine;
 import com.narasimha.ai.transaction.dto.SearchFilters;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.scheduler.Schedulers;
 
@@ -39,6 +42,7 @@ public class AIOrchestratorImpl implements AIOrchestrator {
     private final ConversationSummaryService conversationSummaryService;
     private final LLMService llmService;
     private final ObjectMapper objectMapper;
+    private final ClarificationEngine clarificationEngine;
 
     @Value("${search.ranking.threshold.confidence:0.70}")
     private double confidenceThreshold;
@@ -53,7 +57,8 @@ public class AIOrchestratorImpl implements AIOrchestrator {
             ConversationMemoryService conversationMemoryService,
             ConversationSummaryService conversationSummaryService,
             LLMService llmService,
-            ObjectMapper objectMapper) {
+            ObjectMapper objectMapper,
+            ClarificationEngine clarificationEngine) {
         this.intentClassifier = intentClassifier;
         this.strategyFactory = strategyFactory;
         this.currentUserService = currentUserService;
@@ -61,6 +66,7 @@ public class AIOrchestratorImpl implements AIOrchestrator {
         this.conversationSummaryService = conversationSummaryService;
         this.llmService = llmService;
         this.objectMapper = objectMapper;
+        this.clarificationEngine = clarificationEngine;
     }
 
     @Override
@@ -120,10 +126,13 @@ public class AIOrchestratorImpl implements AIOrchestrator {
                                                                      .flatMap(rewritten -> {
                                                                          log.info("Rewritten Query: '{}'", rewritten);
 
-                                                                         // 7. Clarification Engine Check
-                                                                         List<String> clarificationQuestions = checkClarification(finalIntent, resolvedFilters, incomingClassification.confidence());
-                                                                         if (!clarificationQuestions.isEmpty()) {
-                                                                             String clarificationAnswer = generateClarificationPrompt(clarificationQuestions);
+                                                                          // 7. Intent-Aware Clarification Engine Check
+                                                                          ClarificationContext clarificationCtx = new ClarificationContext(
+                                                                                  finalIntent, resolvedFilters, context, incomingClassification.confidence()
+                                                                          );
+                                                                          List<String> clarificationQuestions = clarificationEngine.evaluate(clarificationCtx);
+                                                                          if (!clarificationQuestions.isEmpty()) {
+                                                                              String clarificationAnswer = clarificationEngine.formatClarificationMessage(clarificationQuestions);
 
                                                                              // Save message logs
                                                                              return conversationMemoryService.saveMessage(conversationId, "user", query, rewritten)
@@ -276,27 +285,192 @@ public class AIOrchestratorImpl implements AIOrchestrator {
         return llmService.generateText(prompt);
     }
 
-    private List<String> checkClarification(Intent intent, SearchFilters filters, double confidence) {
-        List<String> questions = new ArrayList<>();
-        if (intent == Intent.PROPERTY_SEARCH || intent == Intent.PROPERTY_RECOMMENDATION) {
-            if (confidence < confidenceThreshold) {
-                questions.add("Could you please describe what you are looking for in more detail?");
-            }
-            if (filters.community() == null || filters.community().isBlank()) {
-                questions.add("Which community or location in Dubai are you interested in?");
-            }
-            if (filters.propertyType() == null || filters.propertyType().isBlank()) {
-                questions.add("What type of property are you looking for (e.g. Apartment, Villa, Townhouse)?");
-            }
-        }
-        return questions;
+    @Override
+    public Flux<OrchestratorResponse> orchestrateStream(OrchestratorRequest request) {
+        long startTime = System.currentTimeMillis();
+        String query = request.getQuery();
+        UUID conversationId = request.getConversationId() != null ? request.getConversationId() : UUID.randomUUID();
+
+        log.info("Orchestrating search intelligence STREAM for query: '{}', conversation ID: {}", query, conversationId);
+
+        StringBuilder accumulatedAnswer = new StringBuilder();
+        final List<Object> dataHolder = new ArrayList<>();
+
+        return currentUserService.getCurrentUserEntity()
+                .flatMapMany(user -> conversationMemoryService.getOrCreateConversation(conversationId, user)
+                        .flatMapMany(conversation -> conversationMemoryService.getContext(conversationId)
+                                .flatMapMany(context -> {
+                                    // Load recent history
+                                    return conversationMemoryService.getRecentMessages(conversationId, historySize)
+                                            .flatMapMany(recentMessages -> {
+                                                 // Detect follow-up query
+                                                 boolean isFollowUp = isFollowUpQuery(query, context);
+                                                 log.info("Is query stream follow-up: {}", isFollowUp);
+
+                                                 // Intent & Filter parsing of incoming query
+                                                 return intentClassifier.classify(query)
+                                                         .flatMapMany(incomingClassification -> {
+                                                             Intent intent = incomingClassification.intent();
+                                                             SearchFilters incomingFilters = incomingClassification.filters();
+
+                                                             // Context Resolution (Merge filters if follow-up)
+                                                             SearchFilters resolvedFilters;
+                                                             Intent resolvedIntent = intent;
+                                                             if (isFollowUp) {
+                                                                 SearchFilters previousFilters = conversationMemoryService.deserializeFilters(context.getCurrentFilters());
+                                                                 resolvedFilters = mergeFilters(previousFilters, incomingFilters);
+                                                                 log.info("Merged SearchFilters for stream: {}", resolvedFilters);
+
+                                                                 if (intent == Intent.UNKNOWN || intent == Intent.GENERAL_REAL_ESTATE_CHAT || intent == Intent.COMMUNITY_INFORMATION) {
+                                                                     if (context.getLastIntent() != null) {
+                                                                         try {
+                                                                             Intent prevIntent = Intent.valueOf(context.getLastIntent());
+                                                                             if (prevIntent == Intent.PROPERTY_SEARCH || prevIntent == Intent.PROPERTY_RECOMMENDATION) {
+                                                                                 resolvedIntent = prevIntent;
+                                                                                 log.info("Inherited previous search intent for stream: {}", resolvedIntent);
+                                                                             }
+                                                                         } catch (Exception ignored) {}
+                                                                     }
+                                                                 }
+                                                             } else {
+                                                                 resolvedFilters = incomingFilters;
+                                                             }
+
+                                                             final Intent finalIntent = resolvedIntent;
+
+                                                             // Query Rewriting
+                                                             return rewriteQuery(query, resolvedFilters)
+                                                                     .flatMapMany(rewritten -> {
+                                                                         log.info("Rewritten Query for stream: '{}'", rewritten);
+
+                                                                          // Intent-Aware Clarification Engine Check
+                                                                          ClarificationContext clarificationCtx = new ClarificationContext(
+                                                                                  finalIntent, resolvedFilters, context, incomingClassification.confidence()
+                                                                          );
+                                                                          List<String> clarificationQuestions = clarificationEngine.evaluate(clarificationCtx);
+                                                                          if (!clarificationQuestions.isEmpty()) {
+                                                                              String clarificationAnswer = clarificationEngine.formatClarificationMessage(clarificationQuestions);
+
+                                                                             // Save message logs and context, then return single event
+                                                                             return conversationMemoryService.saveMessage(conversationId, "user", query, rewritten)
+                                                                                     .then(conversationMemoryService.saveMessage(conversationId, "assistant", clarificationAnswer, null))
+                                                                                     .then(Mono.fromCallable(() -> {
+                                                                                         context.setLastIntent(finalIntent.name());
+                                                                                         context.setCurrentFilters(conversationMemoryService.serializeFilters(resolvedFilters));
+                                                                                         return context;
+                                                                                     }))
+                                                                                     .flatMap(ctx -> conversationMemoryService.saveContext(ctx))
+                                                                                     .flatMapMany(savedContext -> {
+                                                                                         long timeElapsed = System.currentTimeMillis() - startTime;
+                                                                                         return Flux.just(OrchestratorResponse.builder()
+                                                                                                 .intent(finalIntent.name())
+                                                                                                 .answer(clarificationAnswer)
+                                                                                                 .conversationId(conversationId.toString())
+                                                                                                 .requiresClarification(true)
+                                                                                                 .clarificationQuestions(clarificationQuestions)
+                                                                                                 .matchedFilters(resolvedFilters)
+                                                                                                 .results(Collections.emptyList())
+                                                                                                 .confidenceScore(incomingClassification.confidence())
+                                                                                                 .executionTimeMs(timeElapsed)
+                                                                                                 .stats(Map.of("executionTimeMs", timeElapsed))
+                                                                                                 .build());
+                                                                                     });
+                                                                          }
+
+                                                                          // Inject metadata
+                                                                          Map<String, Object> metadata = new HashMap<>(incomingClassification.metadata());
+                                                                          metadata.put("rewrittenQuery", rewritten);
+                                                                          metadata.put("conversationSummary", context.getSummary() != null ? context.getSummary() : "");
+
+                                                                          IntentClassification resolvedClassification = new IntentClassification(
+                                                                                  finalIntent, incomingClassification.confidence(), resolvedFilters, metadata
+                                                                          );
+
+                                                                          // Execute Strategy Stream
+                                                                          ExecutionStrategy strategy = strategyFactory.getStrategy(finalIntent);
+                                                                          return strategy.executeStream(resolvedClassification, query)
+                                                                                  .doOnNext(response -> {
+                                                                                      if (response.getAnswer() != null) {
+                                                                                          accumulatedAnswer.append(response.getAnswer());
+                                                                                      }
+                                                                                      if (response.getData() != null) {
+                                                                                          dataHolder.add(response.getData());
+                                                                                      }
+                                                                                  })
+                                                                                  .map(response -> {
+                                                                                      long timeElapsed = System.currentTimeMillis() - startTime;
+                                                                                      OrchestratorResponse.Builder builder = response.toBuilder()
+                                                                                              .conversationId(conversationId.toString())
+                                                                                              .requiresClarification(false)
+                                                                                              .clarificationQuestions(Collections.emptyList())
+                                                                                              .confidenceScore(incomingClassification.confidence())
+                                                                                              .executionTimeMs(timeElapsed);
+                                                                                      
+                                                                                      if (response.getIntent() == null) {
+                                                                                          builder.intent(finalIntent.name());
+                                                                                      }
+                                                                                      return builder.build();
+                                                                                  })
+                                                                                  .concatWith(
+                                                                                          // Save memory & context asynchronously on stream completion
+                                                                                          Mono.defer(() -> {
+                                                                                              return conversationMemoryService.saveMessage(conversationId, "user", query, rewritten)
+                                                                                                      .then(conversationMemoryService.saveMessage(conversationId, "assistant", accumulatedAnswer.toString(), null))
+                                                                                                      .flatMap(savedMsg -> {
+                                                                                                          context.setLastIntent(finalIntent.name());
+                                                                                                          context.setPreviousFilters(context.getCurrentFilters());
+                                                                                                          context.setCurrentFilters(conversationMemoryService.serializeFilters(resolvedFilters));
+
+                                                                                                          if (!dataHolder.isEmpty() && dataHolder.get(0) instanceof List) {
+                                                                                                              List<?> list = (List<?>) dataHolder.get(0);
+                                                                                                              List<String> ids = list.stream()
+                                                                                                                      .filter(item -> item instanceof Map)
+                                                                                                                      .map(item -> (String) ((Map<?, ?>) item).get("transactionId"))
+                                                                                                                      .filter(Objects::nonNull)
+                                                                                                                      .limit(5)
+                                                                                                                      .collect(Collectors.toList());
+                                                                                                              try {
+                                                                                                                  context.setRecentSearchResults(objectMapper.writeValueAsString(ids));
+                                                                                                              } catch (Exception ignored) {}
+                                                                                                          }
+
+                                                                                                          return conversationMemoryService.getRecentMessages(conversationId, historySize)
+                                                                                                                  .flatMap(messagesToSummarize -> conversationSummaryService.summarizeConversation(conversationId, messagesToSummarize, context.getSummary())
+                                                                                                                          .doOnNext(context::setSummary)
+                                                                                                                          .then(conversationMemoryService.saveContext(context))
+                                                                                                                  );
+                                                                                                      })
+                                                                                                      .then(Mono.<OrchestratorResponse>empty());
+                                                                                          })
+                                                                                  );
+                                                                      });
+                                                         });
+                                             });
+                                 })
+                        )
+                )
+                .onErrorResume(err -> {
+                    log.error("Orchestrator stream execution error: {}", err.getMessage(), err);
+                    long timeElapsed = System.currentTimeMillis() - startTime;
+                    return Flux.just(OrchestratorResponse.builder()
+                            .answer("An error occurred during search query processing: " + err.getMessage())
+                            .conversationId(conversationId.toString())
+                            .requiresClarification(false)
+                            .executionTimeMs(timeElapsed)
+                            .build());
+                });
     }
 
-    private String generateClarificationPrompt(List<String> questions) {
-        StringBuilder builder = new StringBuilder("To help you find the best matching properties, could you please clarify the following:\n");
-        for (String q : questions) {
-            builder.append("- ").append(q).append("\n");
-        }
-        return builder.toString();
+    @Override
+    public Mono<Map<String, Object>> getConversationHistory() {
+        return currentUserService.getCurrentUserId()
+                .flatMap(userId -> conversationMemoryService.getConversationHistory(userId));
     }
+
+    @Override
+    public Mono<Void> clearConversationHistory() {
+        return currentUserService.getCurrentUserId()
+                .flatMap(userId -> conversationMemoryService.clearConversationHistory(userId));
+    }
+
 }

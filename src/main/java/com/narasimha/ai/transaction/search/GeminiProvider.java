@@ -8,13 +8,17 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
+import org.springframework.core.ParameterizedTypeReference;
+import org.springframework.http.codec.ServerSentEvent;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.reactive.function.client.WebClient;
+import reactor.core.publisher.Flux;
 
 import java.util.List;
 import java.util.Map;
 
 /**
- * Reusable provider for communicating with the Gemini API using Spring RestClient.
+ * Reusable provider for communicating with the Gemini API using Spring RestClient and WebClient.
  */
 @Service
 public class GeminiProvider {
@@ -22,6 +26,7 @@ public class GeminiProvider {
     private static final Logger log = LoggerFactory.getLogger(GeminiProvider.class);
 
     private final RestClient restClient;
+    private final WebClient webClient;
     private final ObjectMapper objectMapper;
     private final String apiKey;
 
@@ -37,6 +42,11 @@ public class GeminiProvider {
             @Value("${gemini.api.base-url}") String baseUrl,
             @Value("${gemini.api.key}") String apiKey) {
         this.restClient = RestClient.builder().baseUrl(baseUrl).build();
+        this.webClient = WebClient.builder()
+                .baseUrl(baseUrl)
+                .defaultHeader("Content-Type", "application/json")
+                .codecs(config -> config.defaultCodecs().maxInMemorySize(16 * 1024 * 1024))
+                .build();
         this.objectMapper = objectMapper;
         this.apiKey = apiKey;
     }
@@ -87,6 +97,59 @@ public class GeminiProvider {
         } catch (Exception e) {
             log.error("Gemini API call failed: {}", e.getMessage());
             throw new AiProviderException("Failed to call Gemini API: " + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Streams text generation tokens from Gemini.
+     */
+    public Flux<String> streamContent(String prompt) {
+        try {
+            Map<String, Object> requestBody = Map.of(
+                    "contents", List.of(
+                            Map.of("parts", List.of(
+                                    Map.of("text", prompt)
+                            ))
+                    )
+            );
+
+            return webClient.post()
+                    .uri(uriBuilder -> uriBuilder
+                            .path("/v1beta/models/gemini-2.5-flash:streamGenerateContent")
+                            .queryParam("key", apiKey)
+                            .queryParam("alt", "sse")
+                            .build())
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .bodyValue(requestBody)
+                    .retrieve()
+                    .bodyToFlux(new ParameterizedTypeReference<ServerSentEvent<String>>() {})
+                    .filter(sse -> sse.data() != null)
+                    .map(ServerSentEvent::data)
+                    .map(this::extractTextFromJson)
+                    .filter(text -> text != null && !text.isEmpty())
+                    .onErrorMap(org.springframework.web.reactive.function.client.WebClientResponseException.class,
+                            ex -> new AiProviderException("Gemini stream error: " + ex.getStatusCode()
+                                    + " " + ex.getResponseBodyAsString(), ex));
+        } catch (Exception e) {
+            log.error("Gemini stream API call failed: {}", e.getMessage());
+            return Flux.error(new AiProviderException("Failed to call Gemini stream API: " + e.getMessage(), e));
+        }
+    }
+
+    private String extractTextFromJson(String json) {
+        try {
+            String cleaned = json.startsWith(",") ? json.substring(1).trim() : json;
+            JsonNode root = objectMapper.readTree(cleaned);
+            JsonNode text = root
+                    .path("candidates")
+                    .get(0)
+                    .path("content")
+                    .path("parts")
+                    .get(0)
+                    .path("text");
+            return text.isMissingNode() ? "" : text.asText();
+        } catch (Exception ex) {
+            return "";
         }
     }
 }

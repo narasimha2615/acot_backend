@@ -12,6 +12,10 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.server.SecurityWebFilterChain;
 import org.springframework.security.web.server.authentication.AuthenticationWebFilter;
 import org.springframework.security.web.server.util.matcher.ServerWebExchangeMatchers;
+import org.springframework.http.HttpMethod;
+import org.springframework.web.cors.CorsConfiguration;
+import org.springframework.web.cors.reactive.CorsConfigurationSource;
+import org.springframework.web.cors.reactive.UrlBasedCorsConfigurationSource;
 
 @Configuration
 @EnableWebFluxSecurity
@@ -44,6 +48,7 @@ public class SecurityConfig {
         jwtWebFilter.setRequiresAuthenticationMatcher(ServerWebExchangeMatchers.pathMatchers("/api/**"));
 
         return http
+                .cors(cors -> cors.configurationSource(corsConfigurationSource()))
                 .csrf(ServerHttpSecurity.CsrfSpec::disable)
                 .formLogin(ServerHttpSecurity.FormLoginSpec::disable)
                 .httpBasic(ServerHttpSecurity.HttpBasicSpec::disable)
@@ -52,6 +57,9 @@ public class SecurityConfig {
                         .accessDeniedHandler(new CustomServerAccessDeniedHandler(objectMapper))
                 )
                 .authorizeExchange(exchanges -> exchanges
+                        // Preflight OPTIONS requests
+                        .pathMatchers(HttpMethod.OPTIONS, "/**").permitAll()
+                        
                         // Public auth endpoints
                         .pathMatchers("/api/auth/register", "/api/auth/login", "/api/auth/refresh").permitAll()
                         
@@ -59,7 +67,7 @@ public class SecurityConfig {
                         .pathMatchers("/api/search", "/api/chat/**", "/api/transactions/**", "/api/analytics/**", "/api/embedding/**").permitAll()
                         
                         // Secured auth & verification endpoints
-                        .pathMatchers("/api/auth/logout", "/api/auth/me", "/api/auth/profile", "/api/auth/change-password", "/api/orchestrate").authenticated()
+                        .pathMatchers("/api/auth/logout", "/api/auth/me", "/api/auth/profile", "/api/auth/change-password", "/api/orchestrate", "/api/orchestrate/stream", "/api/orchestrate/history").authenticated()
                         .pathMatchers("/api/verification/submit").authenticated()
                         .pathMatchers("/api/verification/*/approve", "/api/verification/*/reject").hasRole("ADMIN")
                         
@@ -69,5 +77,21 @@ public class SecurityConfig {
                 )
                 .addFilterAt(jwtWebFilter, SecurityWebFiltersOrder.AUTHENTICATION)
                 .build();
+    }
+
+    @Bean
+    public CorsConfigurationSource corsConfigurationSource() {
+        CorsConfiguration config = new CorsConfiguration();
+        config.addAllowedOrigin("http://localhost:3000");
+        config.addAllowedOrigin("http://localhost:3001");
+        config.addAllowedOrigin("http://127.0.0.1:3000");
+        config.addAllowedMethod("*");
+        config.addAllowedHeader("*");
+        config.setAllowCredentials(true);
+        config.setMaxAge(3600L);
+
+        UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();
+        source.registerCorsConfiguration("/api/**", config);
+        return source;
     }
 }

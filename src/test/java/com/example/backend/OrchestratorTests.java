@@ -39,6 +39,7 @@ class OrchestratorTests {
     private ConversationSummaryService conversationSummaryService;
     private LLMService llmService;
     private ObjectMapper objectMapper;
+    private com.narasimha.ai.orchestrator.validation.ClarificationEngine clarificationEngine;
     private AIOrchestrator orchestrator;
 
     @BeforeEach
@@ -50,6 +51,7 @@ class OrchestratorTests {
         conversationMemoryService = Mockito.mock(ConversationMemoryService.class);
         conversationSummaryService = Mockito.mock(ConversationSummaryService.class);
         llmService = Mockito.mock(LLMService.class);
+        clarificationEngine = Mockito.mock(com.narasimha.ai.orchestrator.validation.ClarificationEngine.class);
         objectMapper = new ObjectMapper();
 
         orchestrator = new AIOrchestratorImpl(
@@ -59,7 +61,8 @@ class OrchestratorTests {
                 conversationMemoryService,
                 conversationSummaryService,
                 llmService,
-                objectMapper
+                objectMapper,
+                clarificationEngine
         );
     }
 
@@ -103,6 +106,7 @@ class OrchestratorTests {
         when(conversationMemoryService.serializeFilters(any())).thenReturn("{}");
         when(conversationMemoryService.deserializeFilters(any())).thenReturn(mockFilters);
 
+        when(clarificationEngine.evaluate(any())).thenReturn(Collections.emptyList());
         when(intentClassifier.classify(query)).thenReturn(Mono.just(mockClassification));
         when(strategyFactory.getStrategy(Intent.PROPERTY_SEARCH)).thenReturn(executionStrategy);
         when(executionStrategy.execute(any(IntentClassification.class), eq(query))).thenReturn(Mono.just(mockResponse));
